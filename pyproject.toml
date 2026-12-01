@@ -1,6 +1,6 @@
 [project]
 name = "f5xc-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Unofficial read-only MCP server for F5 Distributed Cloud (XC): config objects, access logs, security events"
 readme = "README.md"
 license = "MIT"
@@ -9,6 +9,8 @@ dependencies = [
     "mcp>=1.2.0,<2",
     "httpx>=0.27",
     "cryptography>=42",
+    "certifi",
+    "truststore>=0.9",
 ]
 
 [project.scripts]

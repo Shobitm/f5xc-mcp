@@ -68,6 +68,27 @@ def _base_url() -> str:
     return url + "/api/"
 
 
+def _tls_context() -> ssl.SSLContext:
+    """Trust = OS store (sees corporate/proxy CAs IT installed) or certifi, PLUS optional F5XC_CA_BUNDLE.
+
+    F5XC_CA_BUNDLE is *added* to the trusted roots; it never replaces the public CAs.
+    """
+    extra = os.environ.get("F5XC_CA_BUNDLE")
+    if not extra and os.environ.get("F5XC_TLS_TRUST", "system") == "system":
+        try:
+            import truststore
+
+            return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        except Exception:  # noqa: BLE001 - fall back to certifi
+            pass
+    import certifi
+
+    ctx = ssl.create_default_context(cafile=certifi.where())
+    if extra:
+        ctx.load_verify_locations(cafile=os.path.expanduser(extra))
+    return ctx
+
+
 def _p12_ssl_context(path: str, password: str) -> ssl.SSLContext:
     from cryptography.hazmat.primitives.serialization import (
         Encoding, NoEncryption, PrivateFormat, pkcs12,
@@ -79,7 +100,7 @@ def _p12_ssl_context(path: str, password: str) -> ssl.SSLContext:
     pem += cert.public_bytes(Encoding.PEM)
     for c in extra or []:
         pem += c.public_bytes(Encoding.PEM)
-    ctx = ssl.create_default_context()
+    ctx = _tls_context()
     fd, tmp = tempfile.mkstemp(suffix=".pem")
     try:
         os.chmod(tmp, 0o600)
@@ -97,7 +118,9 @@ def _http() -> httpx.Client:
         base = _base_url()
         token = os.environ.get("F5XC_API_TOKEN")
         if token:
-            _client = httpx.Client(base_url=base, timeout=30, headers={"Authorization": f"APIToken {token}"})
+            _client = httpx.Client(
+                base_url=base, timeout=30, verify=_tls_context(), headers={"Authorization": f"APIToken {token}"}
+            )
         elif os.environ.get("F5XC_P12_PATH"):
             ctx = _p12_ssl_context(os.environ["F5XC_P12_PATH"], os.environ.get("F5XC_P12_PASSWORD", ""))
             _client = httpx.Client(base_url=base, timeout=30, verify=ctx)
@@ -181,6 +204,10 @@ def _tool(fn):
             return fn(*args, **kwargs)
         except Exception as e:  # noqa: BLE001
             msg = f"{type(e).__name__}: {e}"
+            if "CERTIFICATE_VERIFY_FAILED" in msg:
+                msg += (" | TLS: your network probably re-signs HTTPS (corporate proxy). Fix: set "
+                        "F5XC_CA_BUNDLE=<path to your company root CA .pem> (it is ADDED to public CAs), "
+                        "or run `f5xc-mcp doctor` for details.")
             _errors.append({
                 "at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "tool": fn.__name__,
@@ -343,7 +370,75 @@ def report_issue(what_happened: str, expected: str | None = None) -> str:
     )
 
 
+def doctor() -> int:
+    """Diagnose config, TLS and auth from a terminal: `f5xc-mcp doctor`."""
+    import socket
+
+    ok = True
+
+    def line(status: str, text: str) -> None:
+        print(f"[{status}] {text}")
+
+    line("info", f"f5xc-mcp {__version__}, Python {platform.python_version()}, {platform.system()} {platform.release()}")
+    try:
+        base = _base_url()
+    except F5Error as e:
+        line("FAIL", str(e))
+        return 1
+    host = urlparse(base).hostname or ""
+    line("ok", f"F5XC_API_URL -> {host}")
+    line("ok" if _auth_method() != "none" else "FAIL", f"auth method: {_auth_method()}")
+    ok &= _auth_method() != "none"
+    for v in ("F5XC_NAMESPACE", "F5XC_CA_BUNDLE", "F5XC_TLS_TRUST", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
+              "HTTPS_PROXY", "https_proxy"):
+        if os.environ.get(v):
+            line("info", f"{v}={os.environ[v]}")
+    if os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE"):
+        line("warn", "SSL_CERT_FILE/REQUESTS_CA_BUNDLE REPLACE the trusted CA list for many tools. "
+                     "If that file holds only your company CA, public sites break. Prefer F5XC_CA_BUNDLE.")
+    try:
+        socket.getaddrinfo(host, 443)
+        line("ok", "DNS")
+    except OSError as e:
+        line("FAIL", f"DNS: {e}")
+        return 1
+    # who signs the certificate we actually receive? (unverified peek, just to name the issuer)
+    try:
+        raw = ssl.create_default_context()
+        raw.check_hostname = False
+        raw.verify_mode = ssl.CERT_NONE
+        with socket.create_connection((host, 443), timeout=10) as sock, raw.wrap_socket(sock, server_hostname=host) as t:
+            from cryptography import x509
+
+            cert = x509.load_der_x509_certificate(t.getpeercert(binary_form=True))
+            line("info", f"certificate issuer seen from this network: {cert.issuer.rfc4514_string()}")
+    except Exception as e:  # noqa: BLE001
+        line("warn", f"could not read certificate: {e}")
+    try:
+        ctx = _tls_context()
+        with socket.create_connection((host, 443), timeout=10) as sock, ctx.wrap_socket(sock, server_hostname=host):
+            pass
+        line("ok", "TLS verification")
+    except Exception as e:  # noqa: BLE001
+        line("FAIL", f"TLS verification: {e}")
+        line("hint", "If the issuer above is your company/proxy (not a public CA), export your company root CA "
+                     "as .pem and set F5XC_CA_BUNDLE to it. It is added to the public CAs, not substituted.")
+        return 1
+    try:
+        names = [i.get("name") for i in _get("web/namespaces").get("items", [])]
+        line("ok", f"auth: can see {len(names)} namespaces")
+    except Exception as e:  # noqa: BLE001
+        line("FAIL", f"auth/API: {e}")
+        if "401" in str(e):
+            line("hint", "401 = token wrong or expired; create a new API Token in the F5 XC console.")
+        return 1
+    print("All good." if ok else "Some checks failed.")
+    return 0 if ok else 1
+
+
 def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] == "doctor":
+        sys.exit(doctor())
     mcp.run()
 
 

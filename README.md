@@ -44,6 +44,8 @@ Always use your **own** personal credential so F5 XC RBAC and audit logs reflect
 | `F5XC_P12_PATH` | Option B | Path to the `.p12` client certificate file. |
 | `F5XC_P12_PASSWORD` | Option B | Password for the `.p12` certificate file. |
 | `F5XC_NAMESPACE` | No | Optional default namespace when omitted from tool calls. |
+| `F5XC_CA_BUNDLE` | No | Extra CA .pem to trust (added to public CAs). For TLS-inspecting networks. |
+| `F5XC_TLS_TRUST` | No | `system` (default, OS store) or `certifi` (bundled public CAs only). |
 | `F5XC_MCP_SUPPORT_CONTACT` | No | Who `report_issue` addresses (default: the maintainer). |
 
 ## Install
@@ -55,7 +57,8 @@ claude mcp add f5xc --scope user \
   -e F5XC_API_URL=https://<tenant>.console.ves.volterra.io \
   -e F5XC_API_TOKEN=<your-token> \
   -e F5XC_NAMESPACE=<default-namespace> \
-  -- uvx --refresh --from git+https://github.com/Shobitm/f5xc-mcp f5xc-mcp
+  -e UV_SYSTEM_CERTS=1 -e UV_NATIVE_TLS=1 \
+  -- uvx --refresh --from https://github.com/Shobitm/f5xc-mcp/archive/refs/heads/main.zip f5xc-mcp
 ```
 
 ### Generic MCP Config (Claude Desktop / Cursor / others)
@@ -68,13 +71,15 @@ claude mcp add f5xc --scope user \
       "args": [
         "--refresh",
         "--from",
-        "git+https://github.com/Shobitm/f5xc-mcp",
+        "https://github.com/Shobitm/f5xc-mcp/archive/refs/heads/main.zip",
         "f5xc-mcp"
       ],
       "env": {
         "F5XC_API_URL": "https://<tenant>.console.ves.volterra.io",
         "F5XC_API_TOKEN": "<your-token>",
-        "F5XC_NAMESPACE": "<default-namespace>"
+        "F5XC_NAMESPACE": "<default-namespace>",
+        "UV_SYSTEM_CERTS": "1",
+        "UV_NATIVE_TLS": "1"
       }
     }
   }
@@ -85,7 +90,7 @@ claude mcp add f5xc --scope user \
 
 `--refresh` makes `uvx` re-check the repository on every start, so you always run the latest `main`.
 
-To pin a specific version instead, point to a tag such as `git+https://github.com/Shobitm/f5xc-mcp@v0.1.0` and drop `--refresh`.
+To pin a specific version instead, point to a tag such as `https://github.com/Shobitm/f5xc-mcp/archive/refs/tags/v0.2.0.zip` and drop `--refresh`.
 
 ## Example Prompts
 
@@ -102,6 +107,28 @@ The access-log `query` parameter is a label selector, for example:
 ```text
 {vh_name="ves-io-http-loadbalancer-<lb-name>",rsp_code="429"}
 ```
+
+## Corporate networks (TLS inspection / company CA)
+
+Many company networks re-sign HTTPS with their own root CA. Symptoms: `CERTIFICATE_VERIFY_FAILED`, `self-signed certificate in certificate chain`, or `uvx` failing to download.
+
+**Do not** point `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` at a file containing only your company CA. Those variables *replace* the trusted CA list, so GitHub, PyPI and other public sites start failing.
+
+What this server does instead:
+
+- **Download (uvx):** set `UV_SYSTEM_CERTS=1` (newer uv) and `UV_NATIVE_TLS=1` (older uv) so uv uses your OS certificate store, where IT usually installs the company CA. The install commands below already include them. Installing from the GitHub zip means git's own CA settings don't matter.
+- **F5 API calls:** the server trusts the OS certificate store by default (via `truststore`), so a company CA installed by IT just works.
+- **CA not in the OS store?** Set `F5XC_CA_BUNDLE=/path/to/company-root.pem`. It is **added** to the public CAs, never substituted.
+- **Diagnose:** run `f5xc-mcp doctor` (see below). It shows who signed the certificate your network presents, whether TLS verifies, and whether your credential works.
+
+## Doctor
+
+```
+F5XC_API_URL=https://<tenant>.console.ves.volterra.io F5XC_API_TOKEN=<token> \
+  UV_SYSTEM_CERTS=1 UV_NATIVE_TLS=1 uvx --refresh --from https://github.com/Shobitm/f5xc-mcp/archive/refs/heads/main.zip f5xc-mcp doctor
+```
+
+Checks: config, DNS, certificate issuer seen from your network, TLS verification, authentication. Paste its output into `report_issue` or Teams if you're stuck.
 
 ## Reporting Bugs
 
