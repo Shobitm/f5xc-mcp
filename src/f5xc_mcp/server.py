@@ -27,14 +27,19 @@ MAX_CHARS = 50_000
 SUPPORT_CONTACT = os.environ.get("F5XC_MCP_SUPPORT_CONTACT", "Shobit (f5xc-mcp maintainer)")
 _SECRET_KEY = re.compile(r"private_key|secret|password|passwd|token|blindfold|api_key", re.I)
 _QUERY_POST = re.compile(
-    r"^data/namespaces/[^/]+/(access_logs|access_logs/aggregation|app_security/events|app_security/events/aggregation)$"
+    r"^data/namespaces/[^/]+/(access_logs|access_logs/aggregation|app_security/events|app_security/events/aggregation|audit_logs)$"
 )
 _errors: collections.deque = collections.deque(maxlen=5)
+TOOLS: dict = {}  # name -> callable, used by the CLI (`f5xc-mcp call ...`)
 
 mcp = FastMCP(
     "f5xc",
     instructions=(
         "Read-only access to F5 Distributed Cloud (XC). Nothing here can change configuration. "
+        "Start with the high-level tools: traffic_overview (what's happening on an LB), compare_windows "
+        "(what changed vs a baseline), lb_summary (how an LB is protected), ip_lookup, audit_logs (who changed "
+        "what), alerts, cert_expiry. Use access_log_*/security_events/get_object/raw_get for detail. "
+        "Keep time windows small (minutes=5-60) on busy load balancers. "
         "If a tool fails in a way that looks like a bug, or the user says the F5 tools are broken or wrong, "
         "call report_issue and show its output to the user EXACTLY as returned (inside the code block), "
         f"telling them to copy it and send it to {SUPPORT_CONTACT} on Teams."
@@ -157,7 +162,8 @@ def _redact(o: Any) -> Any:
 
 
 def _out(o: Any) -> str:
-    s = json.dumps(_redact(o), indent=1, default=str)
+    indent = 1 if os.environ.get("F5XC_PRETTY") else None  # compact by default: fewer tokens for the LLM
+    s = json.dumps(_redact(o), indent=indent, separators=None if indent else (",", ":"), default=str)
     if len(s) > MAX_CHARS:
         s = s[:MAX_CHARS] + f"\n...[truncated {len(s) - MAX_CHARS} chars; narrow the query]"
     return s
@@ -216,6 +222,7 @@ def _tool(fn):
             })
             return f"ERROR: {msg}\n(If this looks like a bug, ask me to report it to {SUPPORT_CONTACT}.)"
 
+    TOOLS[fn.__name__] = wrapper
     return mcp.tool()(wrapper)
 
 
@@ -436,9 +443,38 @@ def doctor() -> int:
     return 0 if ok else 1
 
 
+def _cli(argv: list[str]) -> int:
+    """`f5xc-mcp tools` | `f5xc-mcp call <tool> key=value ...` (values parsed as JSON when possible)."""
+    from . import extra  # noqa: F401  (registers the extra tools)
+
+    TOOLS.setdefault("report_issue", report_issue)
+    if argv[0] == "tools":
+        for name, fn in TOOLS.items():
+            print(f"{name}: {(fn.__doc__ or '').strip().splitlines()[0]}")
+        return 0
+    if len(argv) < 2 or argv[1] not in TOOLS:
+        print("usage: f5xc-mcp call <tool> key=value ...   (see `f5xc-mcp tools`)", file=sys.stderr)
+        return 2
+    kwargs = {}
+    for a in argv[2:]:
+        k, _, v = a.partition("=")
+        try:
+            kwargs[k] = json.loads(v)
+        except ValueError:
+            kwargs[k] = v
+    out = TOOLS[argv[1]](**kwargs)
+    print(out)
+    return 1 if isinstance(out, str) and out.startswith("ERROR:") else 0
+
+
 def main() -> None:
-    if len(sys.argv) > 1 and sys.argv[1] == "doctor":
+    args = sys.argv[1:]
+    if args and args[0] == "doctor":
         sys.exit(doctor())
+    if args and args[0] in ("tools", "call"):
+        sys.exit(_cli(args))
+    from . import extra  # noqa: F401  (registers the extra tools + prompts)
+
     mcp.run()
 
 

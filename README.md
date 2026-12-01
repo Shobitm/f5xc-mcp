@@ -13,16 +13,35 @@ Unofficial, read-only MCP server for F5 Distributed Cloud (XC) — inspect confi
 
 ## Tools
 
-| Tool | Parameters | Description |
-| --- | --- | --- |
-| `list_namespaces` | `()` | List accessible namespaces in the tenant. |
-| `list_objects` | `(kind, namespace)` | List configuration objects of a given kind (e.g. `http_loadbalancer`, `origin_pool`). |
-| `get_object` | `(kind, name, namespace)` | Get a configuration object's spec and status with secrets redacted. |
-| `access_log_aggregate` | `(field, query, minutes, ...)` | Top-k access log breakdown by `AUTHORITY`, `RSP_CODE`, `SRC_IP`, `REQ_PATH`, etc. |
-| `access_log_search` | `(query, minutes, limit<=200)` | Fetch matching access log entries over a recent time window. |
-| `security_events` | `(query, minutes, limit, aggregate_field)` | Query or aggregate WAF, bot, API, and service-policy security events. |
-| `raw_get` | `(path)` | `GET`-only escape hatch for arbitrary F5 XC API endpoints. |
-| `report_issue` | `(what_happened, expected)` | Drafts a bug report (version, OS, auth type, recent redacted errors) for you to paste into Teams/Slack/chat for the maintainer. No GitHub account needed. |
+**Start here (high-level)**
+
+| Tool | What it answers |
+| --- | --- |
+| `traffic_overview(lb, minutes)` | What's happening on this load balancer? Totals, req/min, top codes, IPs, paths, hosts, countries, ASNs |
+| `compare_windows(field, lb, minutes, baseline_minutes_ago)` | What changed vs yesterday (or any baseline)? |
+| `lb_summary(name)` | How is this LB protected/routed? WAF, rate limits, policies, bot, IP reputation, cert, VIP |
+| `ip_lookup(ip, minutes)` | What is this client doing? LBs hit, codes, paths, security events |
+| `audit_logs(minutes, object_filter, user)` | Who changed what, when |
+| `alerts()` | Active F5 XC alerts |
+| `cert_expiry(namespace="all")` | Which certificates expire soon or are unhealthy |
+
+**Detail / building blocks:** `list_namespaces`, `list_objects`, `get_object`, `access_log_aggregate`, `access_log_search`, `security_events`, `raw_get` (GET-only), and `report_issue` (drafts a bug report you paste to the maintainer; no GitHub account needed).
+
+**MCP prompts** (clients that support them): `investigate_spike`, `review_protection`, `who_changed`.
+
+**No MCP? Use the CLI** — same tools from any shell, script or agent: `f5xc-mcp tools`, `f5xc-mcp call traffic_overview lb=my-lb minutes=15`, `f5xc-mcp doctor`.
+
+## Documentation
+
+| Doc | For |
+| --- | --- |
+| [docs/tools.md](docs/tools.md) | Every tool: parameters, examples, CLI equivalents |
+| [docs/queries.md](docs/queries.md) | Query syntax, valid field names, recipe cookbook |
+| [docs/playbooks.md](docs/playbooks.md) | Step-by-step investigations (spike, rate limit, WAF, who changed, IP, certs) |
+| [docs/clients.md](docs/clients.md) | Setup for Claude Code, Codex, Cursor, VS Code, Windsurf, Gemini CLI, Hermes, Claude Desktop, CLI |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | TLS/corporate CA, 401/403, empty results, `doctor` |
+| [docs/security.md](docs/security.md) | Read-only model, redaction, what data goes where |
+| [llms-install.md](llms-install.md) | Install guide that AI agents follow |
 
 ## Prerequisites
 
@@ -46,6 +65,7 @@ Always use your **own** personal credential so F5 XC RBAC and audit logs reflect
 | `F5XC_NAMESPACE` | No | Optional default namespace when omitted from tool calls. |
 | `F5XC_CA_BUNDLE` | No | Extra CA .pem to trust (added to public CAs). For TLS-inspecting networks. |
 | `F5XC_TLS_TRUST` | No | `system` (default, OS store) or `certifi` (bundled public CAs only). |
+| `F5XC_PRETTY` | No | Set to `1` for indented JSON output (default is compact, fewer tokens). |
 | `F5XC_MCP_SUPPORT_CONTACT` | No | Who `report_issue` addresses (default: the maintainer). |
 
 ## Install

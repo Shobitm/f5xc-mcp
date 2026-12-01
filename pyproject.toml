@@ -1,6 +1,6 @@
 [project]
 name = "f5xc-mcp"
-version = "0.2.0"
+version = "0.3.0"
 description = "Unofficial read-only MCP server for F5 Distributed Cloud (XC): config objects, access logs, security events"
 readme = "README.md"
 license = "MIT"
