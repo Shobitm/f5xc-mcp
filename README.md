@@ -1,5 +1,7 @@
 # f5xc-mcp
 
+> **Fastest install:** paste this repo URL into your AI agent (Claude Code, Cursor, Codex, Hermes...) and say *"install this MCP server"*. It will follow [llms-install.md](llms-install.md).
+
 Unofficial, read-only MCP server for F5 Distributed Cloud (XC) — inspect config objects, query access logs and security events from Claude Code or any MCP client.
 
 > **Disclaimer:** This project is not affiliated with or endorsed by F5, Inc. "F5" is a trademark of F5, Inc.
