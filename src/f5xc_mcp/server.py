@@ -41,8 +41,9 @@ mcp = FastMCP(
         "what), alerts, cert_expiry. Use access_log_*/security_events/get_object/raw_get for detail. "
         "Keep time windows small (minutes=5-60) on busy load balancers. "
         "If a tool fails in a way that looks like a bug, or the user says the F5 tools are broken or wrong, "
-        "call report_issue and show its output to the user EXACTLY as returned (inside the code block), "
-        f"telling them to copy it and send it to {SUPPORT_CONTACT} on Teams."
+        "call report_issue and show its output to the user EXACTLY as returned (inside the code block). "
+        "Use include_details=True only if the user says it goes privately to the maintainer (e.g. Teams DM); "
+        f"tell them to copy it and send it to {SUPPORT_CONTACT}."
     ),
 )
 
@@ -117,18 +118,38 @@ def _p12_ssl_context(path: str, password: str) -> ssl.SSLContext:
     return ctx
 
 
+def _guard(request: httpx.Request) -> None:
+    """Last line of defence, runs on every request: credentials only ever go to the configured
+    F5 origin, under /api/, and only as GET or an allowlisted read-only query POST."""
+    base = httpx.URL(_base_url())
+    url = request.url
+    if url.scheme != "https" or url.host != base.host or url.port != base.port:
+        raise F5Error(f"refusing request to {url.scheme}://{url.host}: only {base.host} is allowed")
+    if not url.path.startswith("/api/") or ".." in url.path.split("/"):
+        raise F5Error(f"refusing request outside /api/: {url.path}")
+    if request.method == "GET":
+        return
+    if request.method == "POST" and _QUERY_POST.match(url.path[len("/api/"):]):
+        return
+    raise F5Error(f"refusing {request.method} {url.path}: this server is read-only")
+
+
 def _http() -> httpx.Client:
     global _client
     if _client is None:
         base = _base_url()
+        if httpx.URL(base).scheme != "https":
+            raise F5Error("F5XC_API_URL must start with https://")
         token = os.environ.get("F5XC_API_TOKEN")
         if token:
             _client = httpx.Client(
-                base_url=base, timeout=30, verify=_tls_context(), headers={"Authorization": f"APIToken {token}"}
+                base_url=base, timeout=30, verify=_tls_context(), headers={"Authorization": f"APIToken {token}"},
+                event_hooks={"request": [_guard]}, follow_redirects=False,
             )
         elif os.environ.get("F5XC_P12_PATH"):
             ctx = _p12_ssl_context(os.environ["F5XC_P12_PATH"], os.environ.get("F5XC_P12_PASSWORD", ""))
-            _client = httpx.Client(base_url=base, timeout=30, verify=ctx)
+            _client = httpx.Client(base_url=base, timeout=30, verify=ctx,
+                                   event_hooks={"request": [_guard]}, follow_redirects=False)
         else:
             raise F5Error("No credentials: set F5XC_API_TOKEN, or F5XC_P12_PATH + F5XC_P12_PASSWORD.")
     return _client
@@ -140,8 +161,24 @@ def _check(r: httpx.Response) -> Any:
     return r.json()
 
 
+_SAFE_PATH = re.compile(r"^[A-Za-z0-9_\-./]+$")
+
+
+def _rel(path: str) -> str:
+    """Validate a caller-supplied API path: relative, no scheme/host, no '..', plain characters only."""
+    p = path.strip()
+    if "://" in p or p.startswith("//") or "\\" in p or "?" in p or "#" in p:
+        raise F5Error("path must be relative to /api (no scheme, host, query or fragment); pass query params via params")
+    p = p.lstrip("/")
+    if p.startswith("api/"):
+        p = p[4:]
+    if not p or not _SAFE_PATH.match(p) or ".." in p.split("/"):
+        raise F5Error(f"invalid API path: {path!r}")
+    return p
+
+
 def _get(path: str, params: dict | None = None) -> Any:
-    return _check(_http().get(path.lstrip("/"), params=params))
+    return _check(_http().get(_rel(path), params=params))
 
 
 def _query_post(path: str, body: dict) -> Any:
@@ -214,7 +251,9 @@ def _tool(fn):
                 msg += (" | TLS: your network probably re-signs HTTPS (corporate proxy). Fix: set "
                         "F5XC_CA_BUNDLE=<path to your company root CA .pem> (it is ADDED to public CAs), "
                         "or run `f5xc-mcp doctor` for details.")
+            status = re.search(r"HTTP (\d{3})", msg)
             _errors.append({
+                "category": f"{type(e).__name__}" + (f" HTTP {status.group(1)}" if status else ""),
                 "at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "tool": fn.__name__,
                 "args": _redact(kwargs),
@@ -336,18 +375,20 @@ def security_events(
 @_tool
 def raw_get(path: str, params: dict | None = None) -> str:
     """Read-only escape hatch: GET any path under /api, e.g. config/namespaces/<ns>/rate_limiters/<name>."""
-    p = path.lstrip("/")
-    if p.startswith("api/"):
-        p = p[4:]
-    return _out(_get(p, params))
+    return _out(_get(path, params))
 
 
 @mcp.tool()
-def report_issue(what_happened: str, expected: str | None = None) -> str:
-    """Draft a bug report for the maintainer, for the user to paste into Teams (or any chat).
+def report_issue(what_happened: str, expected: str | None = None, include_details: bool = False) -> str:
+    """Draft a bug report for the maintainer, for the user to paste into a chat (e.g. Teams) or an issue.
 
     Call this when a tool fails like a bug or the user says the F5 tools are broken/wrong.
     Show the returned text to the user exactly as-is.
+
+    By default the report is safe to post publicly: version, OS, auth method, and error categories
+    (tool + error type + HTTP status) only. Set include_details=True ONLY when the user confirms it goes
+    privately to the maintainer: it adds the tenant host, namespace, tool arguments and error text.
+    Never use include_details=True for a public GitHub issue.
     """
     host = ""
     try:
@@ -365,16 +406,20 @@ def report_issue(what_happened: str, expected: str | None = None) -> str:
     lines += [
         "",
         f"f5xc-mcp {__version__} | Python {platform.python_version()} | {platform.system()} {platform.release()}",
-        f"API host: {host} | auth: {_auth_method()} | default namespace: {os.environ.get('F5XC_NAMESPACE') or '(none)'}",
-        "",
-        "Recent errors:" if _errors else "Recent errors: none this session",
+        f"auth: {_auth_method()}",
     ]
+    if include_details:
+        lines.append(f"API host: {host} | default namespace: {os.environ.get('F5XC_NAMESPACE') or '(none)'}")
+    lines += ["", "Recent errors:" if _errors else "Recent errors: none this session"]
     for e in _errors:
-        lines.append(f"- {e['at']} {e['tool']} {json.dumps(e['args'], default=str)[:300]} -> {e['error']}")
+        if include_details:
+            lines.append(f"- {e['at']} {e['tool']} {json.dumps(e['args'], default=str)[:300]} -> {e['error']}")
+        else:
+            lines.append(f"- {e['at']} {e['tool']} -> {e['category']}")
     msg = "\n".join(lines)
-    return (
-        f"Copy the block below and send it to {SUPPORT_CONTACT} on Teams:\n\n```\n{msg}\n```"
-    )
+    note = ("Contains tenant details: send it privately, do not post it publicly."
+            if include_details else "Safe to share: no tenant host, namespaces, arguments or error text.")
+    return f"Copy the block below and send it to {SUPPORT_CONTACT} (Teams or a GitHub issue). {note}\n\n```\n{msg}\n```"
 
 
 def doctor() -> int:
