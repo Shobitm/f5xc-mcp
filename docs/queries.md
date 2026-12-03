@@ -26,7 +26,7 @@ Pass uppercase field names to `field` or `aggregate_field`. Selector labels use 
 
 ## Limits and audit behavior
 
-- JSON tool output is capped at about 50 KB (50,000 characters before the truncation notice). Narrow the time window or selector, or lower `limit` or `topk` to fit.
+- JSON tool output is capped at about 150 KB by default (150,000 characters before the truncation notice; set `F5XC_MAX_CHARS` to change it). Narrow the time window or selector, or lower `limit` or `topk` to fit.
 - Raw access logs and security events are capped at 200 entries per call. Aggregations return top-k buckets. `total_hits` is the overall matching count reported by the API, and bucket counts cover the returned keys. In comparisons, a key missing from either window's top-k is treated as zero there, which can skew its delta or ratio.
 - The audit endpoint ignores label filters except the `req_path` regex. `audit_logs` builds that regex from `object_filter`. It fetches up to 500 records and filters locally by `changes_only` and `user` before returning up to 200 entries. `scanned` is the API's total-hit count and `matched` counts the fetched rows that passed local filters before applying the output limit.
 

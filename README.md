@@ -9,7 +9,7 @@ Unofficial, read-only MCP server for F5 Distributed Cloud (XC) — inspect confi
 ## Read-Only Design
 
 - **Read-only HTTP methods:** Sends only `GET` requests, plus `POST` requests strictly to the log and event query endpoints (`access_logs` and `app_security/events`). It never creates, modifies, or deletes objects.
-- **Redaction & size cap:** Secret-looking fields (tokens, keys, passwords, certificates, blindfolded values) are automatically redacted, and responses are capped at ~50 KB.
+- **Redaction & size cap:** Secret-looking fields (tokens, keys, passwords, certificates, blindfolded values) are automatically redacted, and responses are capped at ~150 KB by default (`F5XC_MAX_CHARS`).
 
 ## Tools
 
@@ -65,6 +65,7 @@ Always use your **own** personal credential so F5 XC RBAC and audit logs reflect
 | `F5XC_NAMESPACE` | No | Optional default namespace when omitted from tool calls. |
 | `F5XC_CA_BUNDLE` | No | Extra CA .pem to trust (added to public CAs). For TLS-inspecting networks. |
 | `F5XC_TLS_TRUST` | No | `system` (default, OS store) or `certifi` (bundled public CAs only). |
+| `F5XC_MAX_CHARS` | No | Response size cap in characters (default `150000`). Larger = more detail, more tokens. |
 | `F5XC_PRETTY` | No | Set to `1` for indented JSON output (default is compact, fewer tokens). |
 | `F5XC_MCP_SUPPORT_CONTACT` | No | Who `report_issue` addresses (default: the maintainer). |
 

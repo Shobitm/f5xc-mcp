@@ -23,7 +23,7 @@ try:
 except PackageNotFoundError:  # running from source
     __version__ = "dev"
 
-MAX_CHARS = 50_000
+MAX_CHARS = int(os.environ.get("F5XC_MAX_CHARS") or 150_000)  # response cap; override with F5XC_MAX_CHARS
 SUPPORT_CONTACT = os.environ.get("F5XC_MCP_SUPPORT_CONTACT", "Shobit (f5xc-mcp maintainer)")
 _SECRET_KEY = re.compile(r"private_key|secret|password|passwd|token|blindfold|api_key", re.I)
 _QUERY_POST = re.compile(

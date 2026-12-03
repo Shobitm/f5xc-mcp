@@ -13,5 +13,5 @@ The server sends `GET` requests and limits `POST` requests to read-only queries 
 ## Tool output and data flow
 
 - JSON tool output recursively redacts values under secret-like keys such as `token`, `password`, `private_key`, `api_key`, and `blindfold`. Redaction matches key names. Free-text fields and diagnostic messages can still contain sensitive data.
-- Serialized JSON output is capped at roughly 50 KB (50,000 characters before the truncation notice). Use narrow windows and aggregates to reduce the data returned.
+- Serialized JSON output is capped at roughly 150 KB by default (150,000 characters before the truncation notice; configurable with `F5XC_MAX_CHARS`). Use narrow windows and aggregates to reduce the data returned.
 - F5 API results flow through the local server to the MCP client and can be sent to whichever LLM the client uses. Configuration, traffic and security logs, IP addresses, and audit identities may remain visible after redaction. Follow your organization’s data policy when choosing a client, model, and queries.
