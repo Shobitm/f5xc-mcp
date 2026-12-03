@@ -4,23 +4,36 @@ Use these steps in any MCP client or run each example with `f5xc-mcp call` befor
 
 ## Traffic spike or 429 surge
 
-1. `traffic_overview lb=my-lb namespace=my-namespace minutes=15` — check request volume, requests per minute, and the mix of 429s, other 4xx, and 5xx responses.
-2. `compare_windows lb=my-lb namespace=my-namespace minutes=15 field=RSP_CODE` — compare with the same time yesterday. Repeat with `field=SRC_IP` and `field=REQ_PATH` to find the biggest increases. Buckets outside either window’s top-k can skew deltas.
-3. `access_log_aggregate namespace=my-namespace minutes=15 field=SRC_IP 'query={vh_name="ves-io-http-loadbalancer-my-lb",rsp_code="429"}'` — for a 429 surge, find sources receiving the most 429s. Repeat with `field=REQ_PATH` if needed.
-4. `ip_lookup ip=203.0.113.10 namespace=my-namespace minutes=15` — inspect a leading source’s paths, status codes, and security events. Substitute a source from the previous results.
+1. `traffic_timeline lb=my-lb namespace=my-namespace minutes=120` — find when it started and peaked.
+2. `traffic_overview lb=my-lb namespace=my-namespace minutes=15` — check request volume, requests per minute, and the mix of 429s, other 4xx, and 5xx responses.
+3. `compare_windows lb=my-lb namespace=my-namespace minutes=15 field=RSP_CODE` — compare with the same time yesterday. Repeat with `field=SRC_IP` and `field=REQ_PATH` to find the biggest increases. Buckets outside either window’s top-k can skew deltas.
+4. `access_log_aggregate namespace=my-namespace minutes=15 field=SRC_IP 'query={vh_name="ves-io-http-loadbalancer-my-lb",rsp_code="429"}'` — for a 429 surge, find sources receiving the most 429s. Repeat with `field=REQ_PATH` if needed.
+5. `ip_lookup ip=203.0.113.10 namespace=my-namespace minutes=15` — inspect a leading source’s paths, status codes, and security events. Substitute a source from the previous results.
 
 ## Is my rate limit working?
 
-1. `lb_summary name=my-lb namespace=my-namespace` — check whether rate limiting is configured and how client identity is determined.
-2. If the LB references a named limiter, `get_object kind=rate_limiters name=my-rate-limiter namespace=my-namespace` — use the referenced name and namespace. Check the threshold, scope, and exemptions shown in the configuration.
-3. `access_log_aggregate namespace=my-namespace minutes=15 field=RSP_CODE_DETAILS 'query={vh_name="ves-io-http-loadbalancer-my-lb",rsp_code="429"}'` — check response details for the source of the 429s.
-4. `security_events namespace=my-namespace minutes=15 aggregate_field=SEC_EVENT_TYPE 'query={vh_name="ves-io-http-loadbalancer-my-lb"}'` — look for rate-limit events in the same window. Correlate them with 429s. If traffic did not reach the configured threshold or the source of the 429s is unclear, report enforcement as unverified.
+1. `explain_lb name=my-lb namespace=my-namespace` — see the referenced rate limiters and their limits in one call (or `lb_summary` for the inline settings). and how client identity is determined.
+2. `access_log_aggregate namespace=my-namespace minutes=15 field=RSP_CODE_DETAILS 'query={vh_name="ves-io-http-loadbalancer-my-lb",rsp_code="429"}'` — check response details for the source of the 429s.
+3. `security_events namespace=my-namespace minutes=15 aggregate_field=SEC_EVENT_TYPE 'query={vh_name="ves-io-http-loadbalancer-my-lb"}'` — look for rate-limit events in the same window. Correlate them with 429s. If traffic did not reach the configured threshold or the source of the 429s is unclear, report enforcement as unverified.
 
 ## WAF and security events review
 
-1. `lb_summary name=my-lb namespace=my-namespace` — identify the WAF policy and related bot and service policies.
-2. `security_events namespace=my-namespace minutes=60 aggregate_field=SEC_EVENT_TYPE 'query={vh_name="ves-io-http-loadbalancer-my-lb"}'` — identify the main event types and volumes.
-3. `security_events namespace=my-namespace minutes=60 aggregate_field=SEC_EVENT_NAME 'query={vh_name="ves-io-http-loadbalancer-my-lb",sec_event_type="waf_sec_event"}'` — find the most frequent WAF event names. If you need disposition, rerun with `limit=10` in place of `aggregate_field` and inspect event actions where available.
+1. `security_overview lb=my-lb namespace=my-namespace minutes=60` — one call for event types, allow/block, attack types, violations, signatures, bots and top blocked clients. The steps below drill into detail.
+2. `lb_summary name=my-lb namespace=my-namespace` — identify the WAF policy and related bot and service policies.
+3. `security_events namespace=my-namespace minutes=60 aggregate_field=SEC_EVENT_TYPE 'query={vh_name="ves-io-http-loadbalancer-my-lb"}'` — identify the main event types and volumes.
+4. `security_events namespace=my-namespace minutes=60 aggregate_field=SEC_EVENT_NAME 'query={vh_name="ves-io-http-loadbalancer-my-lb",sec_event_type="waf_sec_event"}'` — find the most frequent WAF event names. If you need disposition, rerun with `limit=10` in place of `aggregate_field` and inspect event actions where available.
+
+## Errors or slowness: origin or edge?
+
+1. `origin_health lb=my-lb namespace=my-namespace minutes=15` — per-origin 5xx rate, upstream error details and latency p50/p95.
+2. `traffic_timeline lb=my-lb namespace=my-namespace minutes=120 split_field=RSP_CODE_DETAILS` — when the errors began and which kind.
+3. `explain_lb name=my-lb namespace=my-namespace` — origin servers, ports and health checks behind the failing origin.
+4. Edge decisions (`blocked_by_waf`, `ext_authz_denied`, `route_not_found`, rate-limit 429s) are not origin failures; follow the WAF or rate-limit playbook instead.
+
+## Where is this domain / IP / object used?
+
+1. `find text=shop.example.com` (or an IP, CIDR-aware, or an object name) — every LB, pool, prefix set, policy or limiter that contains it, with the matching spec path.
+2. `explain_lb name=<matched-lb>` to see the rest of that LB's dependencies.
 
 ## Who changed an object?
 

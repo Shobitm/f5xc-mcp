@@ -9,6 +9,7 @@ Unofficial, read-only MCP server for F5 Distributed Cloud (XC) — inspect confi
 ## Read-Only Design
 
 - **Read-only HTTP methods:** Sends only `GET` requests, plus `POST` requests strictly to the log and event query endpoints (`access_logs` and `app_security/events`). It never creates, modifies, or deletes objects.
+- **Reliability:** retries on 429/5xx/network errors with backoff (honours `Retry-After`), short-lived caching of config reads, and errors that say what to do next (401/403/404/429).
 - **Redaction & size cap:** Secret-looking fields (tokens, keys, passwords, certificates, blindfolded values) are automatically redacted, and responses are capped at ~150 KB by default (`F5XC_MAX_CHARS`).
 
 ## Tools
@@ -24,6 +25,11 @@ Unofficial, read-only MCP server for F5 Distributed Cloud (XC) — inspect confi
 | `audit_logs(minutes, object_filter, user)` | Who changed what, when |
 | `alerts()` | Active F5 XC alerts |
 | `cert_expiry(namespace="all")` | Which certificates expire soon or are unhealthy |
+| `traffic_timeline(lb, minutes, step)` | When did it start, peak and stop? Requests over time by response class |
+| `origin_health(lb, minutes)` | Are the backends OK? Per-origin errors, upstream failure reasons, latency p50/p95 |
+| `security_overview(lb, minutes)` | Attacks, WAF violations/signatures, bots, threat campaigns, most-blocked clients |
+| `find(text)` | Which LB serves this domain? Which object contains this IP (CIDR-aware) or name? |
+| `explain_lb(name)` | Everything an LB depends on: pools, WAFs (per route), rate limiters, policies, health checks |
 
 **Detail / building blocks:** `list_namespaces`, `list_objects`, `get_object`, `access_log_aggregate`, `access_log_search`, `security_events`, `raw_get` (GET-only), and `report_issue` (drafts a bug report you paste to the maintainer; no GitHub account needed).
 
@@ -66,6 +72,7 @@ Always use your **own** personal credential so F5 XC RBAC and audit logs reflect
 | `F5XC_CA_BUNDLE` | No | Extra CA .pem to trust (added to public CAs). For TLS-inspecting networks. |
 | `F5XC_TLS_TRUST` | No | `system` (default, OS store) or `certifi` (bundled public CAs only). |
 | `F5XC_MAX_CHARS` | No | Response size cap in characters (default `150000`). Larger = more detail, more tokens. |
+| `F5XC_CACHE_TTL` | No | Seconds to cache config reads (default `30`, `0` disables). Log/event queries are never cached. |
 | `F5XC_PRETTY` | No | Set to `1` for indented JSON output (default is compact, fewer tokens). |
 | `F5XC_MCP_SUPPORT_CONTACT` | No | Who `report_issue` addresses (default: the maintainer). |
 

@@ -22,7 +22,10 @@ Pass uppercase field names to `field` or `aggregate_field`. Selector labels use 
 | --- | --- |
 | Verified access-log fields | `AUTHORITY`, `RSP_CODE`, `RSP_CODE_CLASS`, `RSP_CODE_DETAILS`, `SRC_IP`, `REQ_PATH`, `API_ENDPOINT`, `METHOD`, `COUNTRY`, `ASN`, `VH_NAME`, `DST_SITE` |
 | Verified invalid access-log fields | `AS_ORG`, `USER_AGENT` return `unknown value for enum`. |
-| Security-event fields | `SEC_EVENT_NAME`, `SEC_EVENT_TYPE`, `SRC_IP`, `VH_NAME`, `AUTHORITY` |
+| Security-event fields | `SEC_EVENT_NAME`, `SEC_EVENT_TYPE`, `ACTION`, `ATTACK_TYPE`, `VIOLATION`, `SIGNATURE_ID`, `BOT_CLASSIFICATION`, `BOT_NAME`, `THREAT_CAMPAIGN`, `SRC_IP`, `COUNTRY`, `VH_NAME`, `AUTHORITY` |
+| Invalid security-event fields | `SIG_ID`, `VIOLATIONS`, `WAF_ACTION`, `APP_FIREWALL_NAME`, `REQ_PATH` |
+| Extra access-log fields | `DST` (origin), `DST_INSTANCE`, `SRC_SITE` (F5 PoP). Invalid: `DST_IP`, `UPSTREAM_CLUSTER` |
+| Time series | `traffic_timeline` uses `date_aggregation` with steps `1m`–`1h` and one split field (nested field aggregations are not supported by the API). |
 
 ## Limits and audit behavior
 

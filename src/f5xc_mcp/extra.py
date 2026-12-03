@@ -127,6 +127,24 @@ def _refs(v: Any) -> Any:
     return v
 
 
+def _waf_summary(s: dict) -> dict:
+    """WAF can be attached LB-wide (app_firewall) or per route; report both."""
+    per_route: dict[str, int] = {}
+    for r in s.get("routes") or []:
+        for t in json.dumps(r).split('"app_firewall": ')[1:]:
+            try:
+                ref = json.loads(t[: t.index("}") + 1])
+                key = f"{ref.get('namespace') or '?'}/{ref.get('name')}"
+                per_route[key] = per_route.get(key, 0) + 1
+            except (ValueError, AttributeError):
+                pass
+    return {
+        "lb_wide": _refs(s.get("app_firewall")) if "app_firewall" in s else ("disabled" if "disable_waf" in s else None),
+        "per_route": [{"firewall": k, "routes": v} for k, v in per_route.items()],
+        "routes_total": len(s.get("routes") or []),
+    }
+
+
 @_tool
 def lb_summary(name: str, namespace: str | None = None) -> str:
     """Compact security/routing digest of one HTTP load balancer: domains, state, VIP, certificate,
@@ -152,7 +170,7 @@ def lb_summary(name: str, namespace: str | None = None) -> str:
         },
         "default_pools": _refs([p.get("pool") for p in s.get("default_route_pools") or []]),
         "routes": len(s.get("routes") or []),
-        "waf": _refs(s.get("app_firewall")) if "app_firewall" in s else ("disabled" if "disable_waf" in s else None),
+        "waf": _waf_summary(s),
         "rate_limit": pick("api_rate_limit", "rate_limit", "disable_rate_limit"),
         "service_policies": pick("active_service_policies", "service_policies_from_namespace", "no_service_policies"),
         "bot_defense": "disabled" if "disable_bot_defense" in s else _refs(s.get("bot_defense")),
@@ -268,10 +286,10 @@ def investigate_spike(lb: str, namespace: str = "") -> str:
     """Investigate a traffic spike or error surge on a load balancer."""
     ns = f' in namespace "{namespace}"' if namespace else ""
     return (f'Investigate unusual traffic on HTTP load balancer "{lb}"{ns} using the f5xc tools:\n'
-            "1. traffic_overview for the last 15 minutes.\n"
+            "1. traffic_timeline (last 2h) to see when it started, then traffic_overview for the last 15 minutes.\n"
             "2. compare_windows on SRC_IP, then REQ_PATH and RSP_CODE, against yesterday.\n"
             "3. ip_lookup on the top 1-3 new or grown source IPs.\n"
-            "4. lb_summary to see what rate limiting / WAF / policies are in place.\n"
+            "4. origin_health to rule origin problems in or out, and explain_lb to see rate limiting / WAF / policies.\n"
             "5. alerts and audit_logs (last 24h) for related alerts or recent config changes.\n"
             "Finish with: what changed, who/what is the source, impact (4xx/5xx), and read-only recommendations.")
 

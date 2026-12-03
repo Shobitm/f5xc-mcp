@@ -4,6 +4,7 @@
 
 - [Which tool should I use?](#which-tool-should-i-use)
 - Configuration: [`list_namespaces`](#list_namespaces), [`list_objects`](#list_objects), [`get_object`](#get_object), [`lb_summary`](#lb_summary)
+- Investigation: [`traffic_timeline`](#traffic_timeline), [`origin_health`](#origin_health), [`security_overview`](#security_overview), [`find`](#find), [`explain_lb`](#explain_lb)
 - Traffic: [`traffic_overview`](#traffic_overview), [`compare_windows`](#compare_windows), [`ip_lookup`](#ip_lookup), [`access_log_aggregate`](#access_log_aggregate), [`access_log_search`](#access_log_search)
 - Security and operations: [`security_events`](#security_events), [`audit_logs`](#audit_logs), [`alerts`](#alerts), [`cert_expiry`](#cert_expiry)
 - Other: [`raw_get`](#raw_get), [`report_issue`](#report_issue), [MCP prompts](#mcp-prompts)
@@ -16,6 +17,11 @@
 | What objects of this kind exist? | [`list_objects`](#list_objects) |
 | What is this object's current configuration? | [`get_object`](#get_object) |
 | How is this HTTP load balancer routed and protected? | [`lb_summary`](#lb_summary) |
+| When did a spike or error burst start and stop? | [`traffic_timeline`](#traffic_timeline) |
+| Are the backends (origins) healthy and fast? | [`origin_health`](#origin_health) |
+| What attacks, WAF violations, bots and blocks are happening? | [`security_overview`](#security_overview) |
+| Which LB serves this domain? Which object contains this IP/CIDR or name? | [`find`](#find) |
+| What does this LB depend on (pools, WAFs, rate limiters, policies)? | [`explain_lb`](#explain_lb) |
 | What does traffic on this LB look like right now? | [`traffic_overview`](#traffic_overview) |
 | What changed compared with the same time yesterday? | [`compare_windows`](#compare_windows) |
 | What did this client IP hit or trigger? | [`ip_lookup`](#ip_lookup) |
@@ -29,6 +35,108 @@
 | How do I collect details for a tool bug? | [`report_issue`](#report_issue) |
 
 Run `f5xc-mcp call <tool> key=value ...`. The CLI parses each value as JSON when possible and otherwise uses it as text. For example, `minutes=60` is an integer, `active_only=false` is a boolean, and `'params={"report_fields":""}'` is an object. Quote selector arguments as shown below. When a tool takes `namespace`, omitting it uses `F5XC_NAMESPACE` and requires that variable to be set. `None` denotes an omitted optional value. Output snippets are illustrative excerpts. See the [query guide](queries.md) for selectors, windows, and field names.
+
+## `traffic_timeline`
+
+Requests per time bucket, split by a field (default `RSP_CODE_CLASS`), plus the peak bucket. Set `source=security_events` to plot security events (split e.g. by `SEC_EVENT_NAME`).
+
+**Use it when** you need to know when a spike or error burst started, peaked and ended.
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `lb` / `query` | `None` | LB name or a raw label selector. |
+| `minutes` | `60` | Window ending now (or use `start_time`/`end_time`). |
+| `step` | auto | `1m`, `5m`, `15m`, `1h`. Auto: ≤60 min → 1m, ≤6 h → 5m, ≤24 h → 15m, else 1h. |
+| `split_field` | `RSP_CODE_CLASS` | Any aggregation field (see [queries](queries.md)). |
+| `source` | `access_logs` | Or `security_events`. |
+| `namespace` | `None` | Namespace to query. |
+
+**Prompt** "When did the 429s on my-lb start today?"
+
+```sh
+f5xc-mcp call traffic_timeline lb=my-lb minutes=360 step=5m
+```
+
+```json
+{"window":{"step":"5m"},"split":"RSP_CODE_CLASS","peak":{"t":"…T10:35:00Z","total":20831,"2xx":14033,"4xx":3205},"series":[{"t":"…T10:20:00Z","total":4974,"2xx":3792}]}
+```
+
+## `origin_health`
+
+Per origin (`DST`): requests, response classes, upstream error details (`response_timeout`, `upstream_reset_before_response_started`, `no_healthy_upstream`…), 5xx rate, and latency percentiles (time-to-first-byte from origin and total duration, sampled from up to 200 log lines).
+
+**Use it when** users report errors or slowness and you need to tell an origin problem from an edge/WAF/rate-limit problem.
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `lb` / `query` | `None` | LB name or a raw selector. |
+| `minutes` | `15` | Window ending now. |
+| `top` | `5` | How many origins to break down. |
+| `namespace` | `None` | Namespace to query. |
+
+```sh
+f5xc-mcp call origin_health lb=my-lb minutes=15
+```
+
+```json
+{"origins":[{"origin":"S:198.51.100.20","requests":21821,"classes":{"2xx":20601,"4xx":693},"details":{},"latency_s":{"ttfb_p50":0.92,"ttfb_p95":1.82},"error_rate_5xx":0.0}]}
+```
+
+`via_upstream` means the origin answered; `blocked_by_waf`, `ext_authz_denied` and `route_not_found` are edge decisions, not origin failures.
+
+## `security_overview`
+
+One call: event types, allow vs block, attack types, WAF violations, signature IDs, bot classification and names, threat campaigns, top source IPs and countries, and the most-blocked clients.
+
+**Use it when** you want the security picture of an LB without composing several `security_events` queries.
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `lb` / `query` | `None` | LB name or a raw selector. |
+| `minutes` | `60` | Window ending now. |
+| `topk` | `8` | Buckets per field. |
+| `namespace` | `None` | Namespace to query. |
+
+```sh
+f5xc-mcp call security_overview lb=my-lb minutes=60
+```
+
+Many `allow` WAF events usually means the firewall runs in monitoring (report) mode; confirm with `explain_lb`.
+
+## `find`
+
+Searches names and full specs of load balancers, origin pools, IP prefix sets, service policies, rate limiters, rate-limiter policies, app firewalls and health checks, across all namespaces by default. IP searches are CIDR-aware.
+
+**Use it when** you ask "which LB serves this domain?", "is this IP blocked, trusted or rate-limited anywhere?", or "where is this object used?".
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `text` | required | Domain, IP, name or any substring. |
+| `namespace` | `all` | One namespace or `all`. |
+| `kinds` | common kinds | List of kinds to search. |
+| `limit` | `50` | Maximum results. |
+
+```sh
+f5xc-mcp call find text=203.0.113.10
+```
+
+```json
+{"matched":1,"results":[{"namespace":"my-namespace","kind":"service_policys","name":"block-list","matches":["rules[0].ip_prefix_list.ip_prefixes[0]=203.0.113.0/24 (contains 203.0.113.10)"]}]}
+```
+
+## `explain_lb`
+
+Resolves everything an HTTP load balancer references, one level deep: origin pools (servers, port, TLS, health checks), app firewalls (mode, which routes), rate limiters (limits), rate-limiter policies, service policies and IP prefix sets, each with the spec path where it is used.
+
+**Use it when** you need the full dependency picture of an LB instead of chasing references with `get_object`.
+
+```sh
+f5xc-mcp call explain_lb name=my-lb
+```
+
+```json
+{"depends_on":{"origin_pools":[{"name":"my-namespace/web-pool","servers":["public_ip:198.51.100.20"],"port":443,"healthchecks":["web-hc"]}],"app_firewalls":[{"name":"my-namespace/web-waf","mode":"monitoring","used_at":["routes[0].simple_route.advanced_options.app_firewall"]}]}}
+```
 
 ## `list_namespaces`
 

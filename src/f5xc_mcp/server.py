@@ -11,6 +11,8 @@ import re
 import ssl
 import sys
 import tempfile
+import threading
+import time
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 from urllib.parse import urlparse
@@ -38,7 +40,9 @@ mcp = FastMCP(
         "Read-only access to F5 Distributed Cloud (XC). Nothing here can change configuration. "
         "Start with the high-level tools: traffic_overview (what's happening on an LB), compare_windows "
         "(what changed vs a baseline), lb_summary (how an LB is protected), ip_lookup, audit_logs (who changed "
-        "what), alerts, cert_expiry. Use access_log_*/security_events/get_object/raw_get for detail. "
+        "what), alerts, cert_expiry, traffic_timeline (when did it start), origin_health (are backends OK), "
+        "security_overview (attacks, WAF, bots, blocks), find (where is a domain/IP/name used), explain_lb "
+        "(everything an LB depends on). Use access_log_*/security_events/get_object/raw_get for detail. "
         "Keep time windows small (minutes=5-60) on busy load balancers. "
         "If a tool fails in a way that looks like a bug, or the user says the F5 tools are broken or wrong, "
         "call report_issue and show its output to the user EXACTLY as returned (inside the code block). "
@@ -155,7 +159,45 @@ def _http() -> httpx.Client:
     return _client
 
 
-def _check(r: httpx.Response) -> Any:
+_HINTS = {
+    401: "credential invalid or expired: create a new API token (or check the .p12 password)",
+    403: "your F5 user has no access to this namespace/object; ask an F5 tenant admin for a role there",
+    404: "not found: check the namespace, kind (plural, e.g. http_loadbalancers) and name; try list_objects or find",
+    429: "F5 API rate limit hit even after retries: wait a minute or narrow the query",
+}
+_RETRY = {429, 500, 502, 503, 504}
+_cache: dict[tuple, tuple[float, Any]] = {}
+_cache_lock = threading.Lock()
+CACHE_TTL = float(os.environ.get("F5XC_CACHE_TTL") or 30)  # seconds; config reads only, 0 disables
+
+
+def _send(method: str, path: str, **kw) -> Any:
+    """Send with retries (429/5xx/network, exponential backoff, honours Retry-After) and helpful errors."""
+    last: Exception | None = None
+    for attempt in range(4):
+        try:
+            r = _http().request(method, path, **kw)
+        except F5Error:
+            raise
+        except httpx.TransportError as e:
+            last = e
+            if attempt == 3:
+                raise
+            time.sleep(0.5 * 2**attempt)
+            continue
+        if r.status_code in _RETRY and attempt < 3:
+            ra = r.headers.get("retry-after", "")
+            time.sleep(min(float(ra), 10) if ra.replace(".", "", 1).isdigit() else 0.5 * 2**attempt)
+            continue
+        if r.status_code >= 400:
+            hint = _HINTS.get(r.status_code) or ("F5 API error, retried 3 times; try again shortly"
+                                                 if r.status_code >= 500 else "")
+            raise F5Error(f"HTTP {r.status_code}: {r.text[:400]}" + (f" | hint: {hint}" if hint else ""))
+        return r.json()
+    raise F5Error(f"request failed after retries: {last}")
+
+
+def _check(r: httpx.Response) -> Any:  # kept for compatibility
     if r.status_code >= 400:
         raise F5Error(f"HTTP {r.status_code}: {r.text[:500]}")
     return r.json()
@@ -178,13 +220,25 @@ def _rel(path: str) -> str:
 
 
 def _get(path: str, params: dict | None = None) -> Any:
-    return _check(_http().get(_rel(path), params=params))
+    p = _rel(path)
+    cacheable = CACHE_TTL > 0 and (p.startswith("config/") or p.startswith("web/"))
+    key = (p, json.dumps(params, sort_keys=True))
+    if cacheable:
+        with _cache_lock:
+            hit = _cache.get(key)
+        if hit and time.monotonic() - hit[0] < CACHE_TTL:
+            return hit[1]
+    data = _send("GET", p, params=params)
+    if cacheable:
+        with _cache_lock:
+            _cache[key] = (time.monotonic(), data)
+    return data
 
 
 def _query_post(path: str, body: dict) -> Any:
     if not _QUERY_POST.match(path):  # the only POSTs allowed are read-only log/event queries
         raise F5Error(f"refusing POST to non-query path: {path}")
-    return _check(_http().post(path, json=body))
+    return _send("POST", path, json=body)
 
 
 # ---------------------------------------------------------------- helpers
@@ -490,7 +544,7 @@ def doctor() -> int:
 
 def _cli(argv: list[str]) -> int:
     """`f5xc-mcp tools` | `f5xc-mcp call <tool> key=value ...` (values parsed as JSON when possible)."""
-    from . import extra  # noqa: F401  (registers the extra tools)
+    from . import extra, insights  # noqa: F401  (registers the extra tools)
 
     TOOLS.setdefault("report_issue", report_issue)
     if argv[0] == "tools":
@@ -518,7 +572,7 @@ def main() -> None:
         sys.exit(doctor())
     if args and args[0] in ("tools", "call"):
         sys.exit(_cli(args))
-    from . import extra  # noqa: F401  (registers the extra tools + prompts)
+    from . import extra, insights  # noqa: F401  (registers the extra tools + prompts)
 
     mcp.run()
 
