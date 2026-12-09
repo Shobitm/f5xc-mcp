@@ -142,6 +142,37 @@ $env:UV_NATIVE_TLS = '1'
 uvx --refresh --from https://github.com/Shobitm/f5xc-mcp/archive/refs/heads/main.zip f5xc-mcp doctor
 ```
 
+## Remote server (Streamable HTTP)
+
+For clients that connect over the network instead of starting a local process — for example AWS DevOps Agent, or a shared team server behind a load balancer — run:
+
+```bash
+F5XC_API_URL=https://<tenant>.console.ves.volterra.io \
+F5XC_API_TOKEN=<read-only token> \
+F5XC_MCP_API_KEY=$(openssl rand -hex 32) \
+F5XC_MCP_ALLOWED_HOSTS=mcp-f5xc.example.com \
+F5XC_MCP_PORT=8087 \
+uvx --from "git+https://github.com/Shobitm/f5xc-mcp" f5xc-mcp serve-http
+```
+
+- MCP endpoint: `http://<host>:<port>/mcp` (put TLS in front, e.g. an ALB or reverse proxy).
+- `GET /healthz` returns `ok` without auth, for load-balancer health checks.
+- Every other request must send the key in `x-api-key` (change with `F5XC_MCP_API_KEY_HEADER`). There is no unauthenticated HTTP mode: the server refuses to start without `F5XC_MCP_API_KEY`.
+- `F5XC_MCP_ALLOWED_HOSTS` is the Host name(s) your proxy forwards; requests with any other Host are rejected (421). Leave it unset only for local testing.
+- Use a dedicated read-only service credential, not a personal token: anyone with the API key acts with that token's roles.
+
+Minimal Dockerfile:
+
+```dockerfile
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir "git+https://github.com/Shobitm/f5xc-mcp@v0.5.0"
+USER nobody
+EXPOSE 8087
+ENV F5XC_MCP_PORT=8087
+CMD ["f5xc-mcp", "serve-http"]
+```
+
 ## Pin a version
 
 The default launch command refreshes `main` at startup. To pin a release, replace the archive URL with `https://github.com/Shobitm/f5xc-mcp/archive/refs/tags/vX.Y.Z.zip` using an existing tag and remove `--refresh` from the command or args list.
