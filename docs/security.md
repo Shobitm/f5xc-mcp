@@ -15,3 +15,7 @@ The server sends `GET` requests and limits `POST` requests to read-only queries 
 - JSON tool output recursively redacts values under secret-like keys such as `token`, `password`, `private_key`, `api_key`, and `blindfold`. Redaction matches key names. Free-text fields and diagnostic messages can still contain sensitive data.
 - Serialized JSON output is capped at roughly 150 KB by default (150,000 characters before the truncation notice; configurable with `F5XC_MAX_CHARS`). Use narrow windows and aggregates to reduce the data returned.
 - F5 API results flow through the local server to the MCP client and can be sent to whichever LLM the client uses. Configuration, traffic and security logs, IP addresses, and audit identities may remain visible after redaction. Follow your organization’s data policy when choosing a client, model, and queries.
+
+## Remote (HTTP) mode
+
+`f5xc-mcp serve-http` exposes the same read-only tools over Streamable HTTP. It always requires an API key header (`F5XC_MCP_API_KEY`), checks it in constant time, and can pin the accepted Host names (`F5XC_MCP_ALLOWED_HOSTS`). The F5 token stays server-side; clients only hold the API key. Bind the F5 token to read-only roles, because every holder of the API key acts with that token's permissions.

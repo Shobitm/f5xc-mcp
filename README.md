@@ -44,7 +44,7 @@ Unofficial, read-only MCP server for F5 Distributed Cloud (XC) — inspect confi
 | [docs/tools.md](docs/tools.md) | Every tool: parameters, examples, CLI equivalents |
 | [docs/queries.md](docs/queries.md) | Query syntax, valid field names, recipe cookbook |
 | [docs/playbooks.md](docs/playbooks.md) | Step-by-step investigations (spike, rate limit, WAF, who changed, IP, certs) |
-| [docs/clients.md](docs/clients.md) | Setup for Claude Code, Codex, Cursor, VS Code, Windsurf, Gemini CLI, Hermes, Claude Desktop, CLI |
+| [docs/clients.md](docs/clients.md) | Setup for Claude Code, Codex, Cursor, VS Code, Windsurf, Gemini CLI, Hermes, Claude Desktop, CLI, and remote HTTP (`serve-http`, e.g. AWS DevOps Agent) |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | TLS/corporate CA, 401/403, empty results, `doctor` |
 | [docs/security.md](docs/security.md) | Read-only model, redaction, what data goes where |
 | [llms-install.md](llms-install.md) | Install guide that AI agents follow |

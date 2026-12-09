@@ -566,12 +566,61 @@ def _cli(argv: list[str]) -> int:
     return 1 if isinstance(out, str) and out.startswith("ERROR:") else 0
 
 
+def _http_app():
+    """Streamable HTTP app for remote clients (e.g. AWS DevOps Agent behind an ALB).
+
+    Adds GET /healthz and requires an API key header on every other path. Env:
+    F5XC_MCP_API_KEY (required), F5XC_MCP_API_KEY_HEADER (default x-api-key),
+    F5XC_MCP_ALLOWED_HOSTS (comma list of Host names the proxy sends, e.g. mcp.example.com).
+    """
+    import hmac
+
+    from mcp.server.transport_security import TransportSecuritySettings
+    from starlette.responses import JSONResponse, PlainTextResponse
+
+    from . import extra, insights  # noqa: F401  (registers the extra tools + prompts)
+
+    key = os.environ.get("F5XC_MCP_API_KEY", "")
+    if not key:
+        raise SystemExit("serve-http: set F5XC_MCP_API_KEY (no unauthenticated HTTP mode)")
+    header = os.environ.get("F5XC_MCP_API_KEY_HEADER", "x-api-key").lower().encode()
+    hosts = [h.strip() for h in os.environ.get("F5XC_MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    mcp.settings.host = "0.0.0.0"
+    mcp.settings.transport_security = TransportSecuritySettings(
+        enable_dns_rebinding_protection=bool(hosts),
+        allowed_hosts=hosts + [f"{h}:*" for h in hosts] + ["localhost:*", "127.0.0.1:*"],
+        allowed_origins=[],
+    )
+    app = mcp.streamable_http_app()
+
+    async def guarded(scope, receive, send):
+        if scope["type"] == "http":
+            if scope["path"] == "/healthz":
+                return await PlainTextResponse("ok")(scope, receive, send)
+            got = dict(scope["headers"]).get(header, b"").decode()
+            if not hmac.compare_digest(got, key):
+                return await JSONResponse({"error": "unauthorized"}, status_code=401)(scope, receive, send)
+        return await app(scope, receive, send)
+
+    return guarded
+
+
+def serve_http() -> None:
+    import uvicorn
+
+    port = int(os.environ.get("F5XC_MCP_PORT") or 8000)
+    uvicorn.run(_http_app(), host=os.environ.get("F5XC_MCP_BIND", "0.0.0.0"), port=port, proxy_headers=True)
+
+
 def main() -> None:
     args = sys.argv[1:]
     if args and args[0] == "doctor":
         sys.exit(doctor())
     if args and args[0] in ("tools", "call"):
         sys.exit(_cli(args))
+    if args and args[0] == "serve-http":
+        serve_http()
+        return
     from . import extra, insights  # noqa: F401  (registers the extra tools + prompts)
 
     mcp.run()
