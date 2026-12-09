@@ -46,3 +46,10 @@ def test_requires_key(monkeypatch):
     from f5xc_mcp import server
     with pytest.raises(SystemExit):
         server._http_app()
+
+
+def test_websocket_rejected(client):
+    from starlette.websockets import WebSocketDisconnect
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/mcp", headers={"x-api-key": "k" * 32}):
+            pass

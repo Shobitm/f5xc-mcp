@@ -581,8 +581,8 @@ def _http_app():
     from . import extra, insights  # noqa: F401  (registers the extra tools + prompts)
 
     key = os.environ.get("F5XC_MCP_API_KEY", "")
-    if not key:
-        raise SystemExit("serve-http: set F5XC_MCP_API_KEY (no unauthenticated HTTP mode)")
+    if len(key) < 32:
+        raise SystemExit("serve-http: set F5XC_MCP_API_KEY to at least 32 characters (no unauthenticated HTTP mode)")
     header = os.environ.get("F5XC_MCP_API_KEY_HEADER", "x-api-key").lower().encode()
     hosts = [h.strip() for h in os.environ.get("F5XC_MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
     mcp.settings.host = "0.0.0.0"
@@ -594,6 +594,10 @@ def _http_app():
     app = mcp.streamable_http_app()
 
     async def guarded(scope, receive, send):
+        if scope["type"] not in ("http", "lifespan"):  # reject websocket etc. so nothing bypasses the key check
+            if scope["type"] == "websocket":
+                return await send({"type": "websocket.close", "code": 1008})
+            return
         if scope["type"] == "http":
             if scope["path"] == "/healthz":
                 return await PlainTextResponse("ok")(scope, receive, send)
